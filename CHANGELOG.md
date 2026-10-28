@@ -40,9 +40,11 @@
 
 ### Fixed
 
+- Reduce loop-boundary gaps with sample-clock lossless looping on browsers that support explicit music-playback sessions, retaining native MP3 playback on unsupported browsers or preparation failure.
+
 - Crop row-number gutters out of the scrolling bitmap so duplicates cannot appear at either scroll limit or during mobile overscroll.
 - Keep both pattern row-number gutters fixed while channel cells scroll; remove the redundant channel arrows/range and expand the playback seek bar.
-- Keep Loop on the already-playing media element instead of switching to Web Audio, avoiding iOS output-session/mute changes; preserve native zero-restart looping and traced nonzero restarts without a new download.
+- Preserve native zero-restart looping and traced nonzero restarts as the reliable fallback, without making successful Web Audio activation a playback prerequisite.
 
 - Let Tracker channels scroll smoothly with touch momentum, trackpads, mouse dragging and keyboard controls.
 - Move verified site inputs across filesystems when the temporary directory and publication output use different mounts.

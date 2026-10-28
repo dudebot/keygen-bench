@@ -125,3 +125,96 @@ test("rejected end-of-loop Play is handled and the next explicit Play can recove
   audio.play = play; await player.play();
   assert.equal(player.playing, true);
 });
+
+function seamlessFixture(t) {
+  const f = audioFixture(t, 1), download = {};
+  download.promise = new Promise((ok) => { download.resolve = ok; });
+  const previous = Object.fromEntries(["navigator", "AudioContext", "fetch"].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
+  const session = { type: "auto" }, contexts = [];
+  class Context {
+    state = "running"; currentTime = 0; destination = {}; sources = []; resumes = 0;
+    constructor() { assert.equal(session.type, "playback", "select the music session BEFORE creating Web Audio"); contexts.push(this); }
+    resume() { this.resumes++; return Promise.resolve(); }
+    decodeAudioData() { return Promise.resolve({ duration: 10, sampleRate: RATE, length: RATE * 10 }); }
+    createBufferSource() {
+      const node = { connect() {}, disconnect() {}, start(...args) { this.args = args; }, stop() { this.stopped = true; } };
+      this.sources.push(node); return node;
+    }
+    close() { this.state = "closed"; return Promise.resolve(); }
+  }
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { audioSession: session } });
+  Object.defineProperty(globalThis, "AudioContext", { configurable: true, value: Context });
+  Object.defineProperty(globalThis, "fetch", { configurable: true, value: () => download.promise });
+  t.after(() => { for (const [key, descriptor] of Object.entries(previous)) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key]; } });
+  f.player.run.media.wav = "song.flac";
+  return { ...f, contexts, session, downloaded: () => download.resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }), failed: () => download.resolve({ ok: false, status: 404 }) };
+}
+
+test("gapless preparation selects music playback and resumes in the gesture while MP3 continues", async (t) => {
+  const f = seamlessFixture(t), ready = f.player.setLoop(true);
+  assert.equal(f.contexts[0].resumes, 1);
+  assert.equal(f.audio.paused, false);
+  f.downloaded(); await ready;
+  assert.equal(f.audio.paused, true);
+  assert.equal(f.audio.src, "song.mp3", "retain the working native fallback");
+  assert.equal(f.player.playing, true);
+  assert.equal(f.player.audio.currentTime, 3);
+});
+
+test("gapless loop wraps to the traced restart on the sample clock without another Play or source", async (t) => {
+  const f = seamlessFixture(t), ready = f.player.setLoop(true);
+  f.downloaded(); await ready;
+  const context = f.contexts[0], node = context.sources[0];
+  context.currentTime = 7 - 1 / RATE;
+  assert(Math.abs(f.player.audio.currentTime - (10 - 1 / RATE)) < 1e-10);
+  context.currentTime = 7;
+  assert.equal(f.player.audio.currentTime, 1);
+  context.currentTime = 7 + 1 / RATE;
+  assert(Math.abs(f.player.audio.currentTime - (1 + 1 / RATE)) < 1e-10);
+  await f.player.setLoop(false); await f.player.setLoop(true);
+  assert.equal(context.sources.length, 1, "loop toggles must update the live node in place");
+  assert.equal(node.stopped, undefined);
+  assert.equal(f.audio.plays, 0);
+});
+
+test("failed lossless fetch keeps the native player running", async (t) => {
+  const f = seamlessFixture(t), ready = f.player.setLoop(true);
+  f.failed(); await ready;
+  assert.equal(f.player.audio, f.audio); assert.equal(f.player.playing, true); assert.equal(f.player.looping, true);
+  const retry = f.player.setLoop(true); await retry;
+  assert.equal(f.player.audio, f.audio);
+});
+
+test("Loop off and Stop during preparation never start stale audio", async (t) => {
+  const f = seamlessFixture(t), ready = f.player.setLoop(true);
+  await f.player.setLoop(false); f.downloaded(); await ready;
+  assert.equal(f.player.audio, f.audio); assert.equal(f.contexts[0].sources.length, 0);
+  const stopped = f.player.setLoop(true); f.player.stop(); await stopped;
+  assert.equal(f.player.playing, false); assert.equal(f.player.audio.currentTime, 0);
+  assert.equal(f.contexts[1].sources.length, 0);
+});
+
+test("Stop cancels a pending gapless Play and a failed activation recovers with the retained MP3", async (t) => {
+  const f = seamlessFixture(t), ready = f.player.setLoop(true);
+  f.downloaded(); await ready; f.player.stop();
+  const context = f.contexts[0]; let resume;
+  context.resume = () => new Promise((ok) => { resume = ok; });
+  const play = f.player.play(); f.player.stop(); resume(); await play;
+  assert.equal(f.player.playing, false);
+  context.resume = () => Promise.reject(new Error("NotAllowedError"));
+  await f.player.play();
+  assert.equal(f.player.audio, f.audio); assert.equal(f.player.playing, true);
+});
+
+test("a resolved-but-suspended audio context never replaces audible MP3 playback", async (t) => {
+  const f = seamlessFixture(t), ready = f.player.setLoop(true);
+  f.contexts[0].state = "suspended"; f.downloaded(); await ready;
+  assert.equal(f.player.audio, f.audio); assert.equal(f.player.playing, true);
+  assert.equal(f.contexts[0].sources.length, 0);
+});
+
+test("a track change disposes the pending decoded loop before it can start", async (t) => {
+  const f = seamlessFixture(t), ready = f.player.setLoop(true);
+  f.player.destroy(); f.downloaded(); await ready;
+  assert.equal(f.contexts[0].state, "closed"); assert.equal(f.contexts[0].sources.length, 0);
+});

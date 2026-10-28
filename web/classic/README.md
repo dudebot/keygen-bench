@@ -183,15 +183,27 @@ gutter is present in its bitmap, including during mobile overscroll.
 The redundant channel arrows/range have been removed so the playback seek bar
 uses the full remaining width (its own row on mobile).
 
-Loop changes repeat behavior on the existing MP3 element, preserving its
-position, playing/paused state and iOS output session. Zero-restart modules
-use native media looping; nonzero XM restarts seek to the traced restart when
-the media ends and replay the same element. A rejected replay stays recoverable
-with Play. Stop prevents a queued end event from restarting playback.
-There is no Web Audio handoff, lossless download or new audio session on a
-Loop tap, including over a private HTTP connection. Browser media looping is
-not sample-accurate and nonzero restarts can have a short seek gap; FLAC assets
-remain available as retained renders, but are no longer decoded by the player.
+Loop immediately enables repeat behavior on the existing MP3 element,
+preserving its position and playing/paused state. Zero-restart modules use
+native media looping; nonzero XM restarts seek to the traced restart when
+the media ends and replay the same element. This remains the fallback when
+sample-timed looping is unavailable; media seeking can introduce a brief gap.
+
+On browsers exposing a writable `navigator.audioSession`, Loop selects the
+`playback` session before creating/resuming Web Audio in the tap handler. This
+keeps iOS Web Audio in the music category rather than its default ambient/mute
+behavior. While the MP3 continues, the player decodes the canonical FLAC/WAV.
+Only a successfully activated context and complete render can take over, at
+the current playback position. The MP3 stays loaded for recovery. Downloads or
+activation failures retain native looping, and unsupported browsers never
+attempt the handoff. This enhancement also works over private HTTP.
+
+The decoded source loops from the traced XM restart sample to the end of the
+canonical pass, with no seek, Play event or JavaScript timer at the boundary.
+Loop on/off changes the live source flag without recreating it. Stop cancels
+pending Play requests; turning Loop off or changing tunes disposes preparation.
+If decoded playback cannot resume, Play falls back to the retained MP3. Physical
+iOS testing is still needed for mute-switch and audio-interruption behavior.
 
 The playback slider supports Home, End and all four arrow keys. Arrows seek
 five seconds, clamped to the track bounds; paused seeking stays paused.

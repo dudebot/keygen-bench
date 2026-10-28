@@ -1,7 +1,10 @@
 // Plays the canonical FT2 render (mp3) and maps audio time -> executed order/row using the
 // FT2 row trace captured during scoring. Scopes are emulated from pattern data + sample PCM (visual only).
-// Looping keeps the same media element and output session as normal playback.
+// Native playback remains the fallback; explicitly configured music sessions can
+// use decoded, sample-clock loops without waiting for media seeks.
 import { cellAt } from "./xm.js";
+import { mediaUrl } from "./data.js";
+import { LoopAudio, playbackSession } from "./loop-audio.js";
 
 const RATE = 44100;
 
@@ -16,21 +19,25 @@ export class Player {
     this.listeners = new Set();
     this.raf = 0;
     this.looping = false;
+    this.nativeAudio = audio;
     this.attach(audio);
     this.chanState = song ? this.buildChannelState() : [];
   }
   attach(audio) {
+    this.audioEvents?.abort();
+    this.audioEvents = new AbortController();
+    const events = { signal: this.audioEvents.signal };
     this.audio = audio;
-    audio.addEventListener("play", () => { if (!this.destroyed) this.loop(); });
+    audio.addEventListener("play", () => { if (this.audio === audio && !this.destroyed) this.loop(); }, events);
     audio.addEventListener("ended", () => {
-      if (this.destroyed || !this.looping || this.stopped) return;
+      if (this.audio !== audio || this.destroyed || !this.looping || this.stopped || audio instanceof LoopAudio) return;
       const points = this.loopPoints();
       if (!points) return;
       audio.currentTime = points.start;
       // Reuse the element authorized by Play, including for nonzero XM restarts.
       this.play().catch(() => this.emit());
-    });
-    for (const ev of ["pause", "ended", "seeked", "loadedmetadata"]) audio.addEventListener(ev, () => { if (this.audio === audio && !this.destroyed) this.emit(); });
+    }, events);
+    for (const ev of ["pause", "ended", "seeked", "loadedmetadata"]) audio.addEventListener(ev, () => { if (this.audio === audio && !this.destroyed) this.emit(); }, events);
   }
   // Loop region: from the first time playback reaches the restart position to the end of the first pass.
   loopPoints() {
@@ -41,13 +48,35 @@ export class Player {
     return end && i >= 0 && tr[i][0] / RATE < end ? { start: tr[i][0] / RATE, end } : null;
   }
   get canLoop() { return !!(this.run.media.audio && this.loopPoints()); }
-  // This toggle only changes repeat behavior. Never replace, pause, reload or
-  // re-route the playing element, even on iOS or an HTTP tailnet preview.
+  // Enable native looping immediately. A supported, activated music session can
+  // then prepare a sample-timed lossless loop without interrupting the MP3.
   async setLoop(on) {
     if (this.destroyed || (on && !this.canLoop)) return;
     this.looping = on;
-    this.audio.loop = on && this.loopPoints()?.start === 0;
+    if (this.audio instanceof LoopAudio) { this.audio.setLoop(on); this.emit(); return; }
+    this.nativeAudio.loop = on && this.loopPoints()?.start === 0;
     this.emit();
+    if (!on) { this.pending?.close(); this.pending = null; return; }
+    if (this.pending || !this.run.media.wav || !playbackSession()) return;
+    let next;
+    try {
+      const points = this.loopPoints();
+      next = this.pending = new LoopAudio(mediaUrl(this.data, this.run.media.wav), points.start, points.end);
+      await next.ready;
+      if (this.pending !== next || this.destroyed) return;
+      const old = this.nativeAudio;
+      next.offset = Math.min(old.currentTime || 0, next.duration);
+      if (!old.paused) next.start();
+      this.attach(next); this.pending = null;
+      // Keep the MP3 and its authorized element loaded for recovery.
+      old.pause();
+      if (!next.paused) this.loop();
+      this.emit();
+    } catch {
+      next?.close();
+      if (this.pending === next) this.pending = null;
+      // Loop remains enabled on the native player if preparation fails.
+    }
   }
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   emit() { const s = this.state(); for (const fn of this.listeners) fn(s); }
@@ -58,13 +87,25 @@ export class Player {
   }
   get playing() { return !this.audio.paused; }
   toggle() { return this.audio.paused ? this.play() : this.audio.pause(); }
-  play() { this.stopped = false; return this.audio.play(); }
+  play() {
+    this.stopped = false;
+    if (this.pending) this.pending.ctx.resume().catch(() => {});
+    const audio = this.audio;
+    return audio.play().catch((error) => {
+      if (!(audio instanceof LoopAudio) || this.destroyed || this.stopped || this.audio !== audio) throw error;
+      const t = audio.currentTime;
+      this.attach(this.nativeAudio); audio.close();
+      this.nativeAudio.loop = this.looping && this.loopPoints()?.start === 0;
+      this.nativeAudio.currentTime = t;
+      return this.nativeAudio.play();
+    });
+  }
   stop() { this.stopped = true; this.audio.pause(); this.audio.currentTime = 0; this.emit(); }
   seekOrder(order) {
     const i = this.trace.findIndex((t) => t[1] === order);
     if (i >= 0) { this.audio.currentTime = this.trace[i][0] / RATE; this.emit(); }
   }
-  destroy() { this.destroyed = true; cancelAnimationFrame(this.raf); this.audio.pause(); this.audio.loop = false; this.audio.src = ""; this.listeners.clear(); }
+  destroy() { this.destroyed = true; this.audioEvents?.abort(); this.pending?.close(); this.pending = null; cancelAnimationFrame(this.raf); if (this.audio instanceof LoopAudio) this.audio.close(); this.nativeAudio.pause(); this.nativeAudio.loop = false; this.nativeAudio.src = ""; this.listeners.clear(); }
 
   traceIndex(t) {
     // Media clocks round seek times; map them back to the nearest captured sample.
