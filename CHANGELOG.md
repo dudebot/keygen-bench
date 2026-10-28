@@ -40,6 +40,7 @@
 
 ### Fixed
 
+- Crop row-number gutters out of the scrolling bitmap so duplicates cannot appear at either scroll limit or during mobile overscroll.
 - Keep both pattern row-number gutters fixed while channel cells scroll; remove the redundant channel arrows/range and expand the playback seek bar.
 - Keep Loop on the already-playing media element instead of switching to Web Audio, avoiding iOS output-session/mute changes; preserve native zero-restart looping and traced nonzero restarts without a new download.
 

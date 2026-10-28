@@ -178,6 +178,8 @@ channels on mobile, scroll horizontally with a trackpad, or drag with a mouse.
 Focusing the region also supports Left, Right, Home and End. Only the channel
 cells scroll; the row-number gutters stay fixed at both edges and update from
 the same rendered frame. Changing tunes resets the channel scroll position.
+The scrolling canvas contains only cropped channel pixels; neither row-number
+gutter is present in its bitmap, including during mobile overscroll.
 The redundant channel arrows/range have been removed so the playback seek bar
 uses the full remaining width (its own row on mobile).
 

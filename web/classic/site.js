@@ -63,8 +63,8 @@ const CSS = `
 .vb .fill > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .vb .pattern-view { display: flex; overflow: hidden; }
 .vb .pattern-view > .row-gutter { position: static; flex: 0 0 28px; width: 28px; height: 100%; }
-.vb .channel-content { position: relative; height: 100%; }
-.vb .channel-content > canvas { position: absolute; left: -28px; top: 0; height: 100%; }
+.vb .channel-content { position: relative; height: 100%; overflow: hidden; }
+.vb .channel-content > canvas { position: absolute; left: 0; top: 0; height: 100%; }
 .vb .channel-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; touch-action: pan-x pan-y; cursor: grab; }
 .vb .channel-scroll:active { cursor: grabbing; }
 .vb .channel-scroll:focus-visible { outline: 2px solid var(--forgrnd); outline-offset: -2px; }
@@ -426,10 +426,10 @@ export async function mount(root, ctx) {
     // data.json), so the view is already the tracker and the notes simply appear.
     const shape = song ?? (v.loading && v.run?.media.xm ? { channels: v.run.module.channels || 8, patterns: [], orders: [0] } : null);
     const width = Math.max(v.channelScroll.clientWidth + 56, shape ? (shape.channels + (shape.channels & 1)) * 72 + 57 : 40);
-    v.patC.style.width = width + "px";
+    v.patC.style.width = (width - 56) + "px";
     v.channelContent.style.width = (width - 56) + "px";
     const height = Math.max(20, v.channelScroll.clientHeight);
-    if (!v.patFB || v.patFB.w !== width || v.patFB.h !== height) v.patFB = new FB(v.patC, width, height);
+    if (!v.patFB || v.patFB.w !== width || v.patFB.h !== height) v.patFB = new FB(document.createElement("canvas"), width, height);
     if (shape) {
       const out = drawPatternFit(v.patFB, shape, song ? st.pattern : 0, song ? st.row : 0, v.patFB.w, v.patFB.h);
       v.channelStep = Math.floor((width - 57) / out.chans);
@@ -439,11 +439,16 @@ export async function mount(root, ctx) {
       v.patFB.text(20, v.patFB.h >> 1, !v.run.media.xm ? "No module: this run failed to produce one." : "The module could not be loaded.", PAL.forgrnd);
     }
     v.patFB.flush();
+    // The scrolling canvas contains channel pixels only. Hiding full-pattern
+    // margins with CSS lets duplicate row numbers leak at the scroll limits
+    // (and during iOS rubber-banding), so crop them out of the bitmap itself.
+    if (v.patC.width !== width - 56 || v.patC.height !== height) { v.patC.width = width - 56; v.patC.height = height; }
+    v.patC.getContext("2d").drawImage(v.patFB.canvas, 28, 0, width - 56, height, 0, 0, width - 56, height);
     // Only channel cells move. Copy both row-number wells into fixed gutters
     // from this same rendered frame so their highlights stay sample-aligned.
     for (const [canvas, x] of [[v.rowLeft, 0], [v.rowRight, width - 28]]) {
       if (canvas.width !== 28 || canvas.height !== height) { canvas.width = 28; canvas.height = height; }
-      canvas.getContext("2d").drawImage(v.patC, x, 0, 28, height, 0, 0, 28, height);
+      canvas.getContext("2d").drawImage(v.patFB.canvas, x, 0, 28, height, 0, 0, 28, height);
     }
   }
   function viewerChrome(r) {
