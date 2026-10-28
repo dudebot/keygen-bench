@@ -40,6 +40,8 @@
 
 ### Fixed
 
+- Activate loop audio in the original tap on iOS, preserve MP3 playback until the lossless engine is ready, and cancel stale playback after Stop, loop cancellation or a track change.
+- Let Tracker channels scroll smoothly with touch momentum, trackpads, mouse dragging and keyboard controls, keeping the channel range and arrow buttons in sync.
 - Move verified site inputs across filesystems when the temporary directory and publication output use different mounts.
 - Record listener operating system, CPU architecture and Python version; distinguish its 120-second rating window from whole-render artifact caps, and reject pre-listener public snapshots with the version-2 schema.
 - Preserve full listener-rating precision so serialized evidence reproduces its score; allow read-only rescores of listener-v1 profiles as well as the historical craft profiles, and describe the listener score in campaign reports.

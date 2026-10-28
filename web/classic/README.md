@@ -173,6 +173,20 @@ scroll vertically. Rankings keeps a minimum-width Model column and horizontal
 table scrolling. Tracker download and channel controls remain above its sidebar.
 Support donation controls wrap and spend rows keep names and amounts separate.
 
+The pattern editor is a native horizontal scroll region. Swipe across its
+channels on mobile, scroll horizontally with a trackpad, or drag with a mouse.
+The channel arrows scroll smoothly; focusing the region also supports Left,
+Right, Home and End. Reduced motion disables animated arrow scrolling. The
+channel range follows the visible columns, and changing tunes resets it.
+
+Loop activation resumes Web Audio synchronously in the initiating tap, before
+waiting for the lossless download or decode. The MP3 stays active until the
+replacement is ready and activated; a failed handoff leaves it playing and
+resets the Loop button. Turning Loop off while loading cancels the handoff.
+Stop cancels pending Web Audio Play requests so delayed activation cannot
+restart a stopped tune. Background loop preparation while changing tunes
+does not block Play/Stop or mounting the new tracker.
+
 The playback slider supports Home, End and all four arrow keys. Arrows seek
 five seconds, clamped to the track bounds; paused seeking stays paused.
 Accessible slider values follow playback, seeking and Stop. Scoring and Support

@@ -61,6 +61,9 @@ const CSS = `
 .vb canvas.px { display: block; image-rendering: pixelated; }
 .vb .fill { position: relative; flex: 1; min-height: 0; min-width: 0; }
 .vb .fill > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.vb .channel-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; touch-action: pan-x pan-y; cursor: grab; }
+.vb .channel-scroll:active { cursor: grabbing; }
+.vb .channel-scroll:focus-visible { outline: 2px solid var(--forgrnd); outline-offset: -2px; }
 .vb table.lb { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .vb table.lb td.nm { overflow: hidden; }
 .vb table.lb .nmc { display: flex; gap: 4px; align-items: center; min-width: 0; }
@@ -277,6 +280,7 @@ export async function mount(root, ctx) {
     const chLbl = h("span", { class: "sunken lcd", style: { width: "72px" } });
     const scopeC = h("canvas", { class: "px", "aria-label": "Channel scopes" });
     const patC = h("canvas", { class: "px", "aria-label": "Pattern editor" });
+    const channelScroll = h("div", { class: "fill channel-scroll ft2-scroll", tabindex: "0", role: "region", "aria-label": "Tracker channels; swipe or use arrow keys to scroll" }, patC);
     const orderList = h("div", { class: "sunken ft2-scroll", style: { position: "relative", flex: "1", minHeight: "0", overflowY: "auto", padding: "1px" } });
     const insList = h("div", { class: "sunken ft2-scroll", style: { flex: "1", minHeight: "0", overflowY: "auto", padding: "1px" } });
     insList.addEventListener("click", (e) => {
@@ -300,23 +304,39 @@ export async function mount(root, ctx) {
       h("section", { class: "panel raised", style: { gridColumn: "1" } },
         h("div", { class: "row transport" }, h("div", { class: "playback-actions" }, playBtn, stopBtn, loopBtn, time, pos), seek, h("div", { class: "channel-nav" }, chL, chLbl, chR)),
         h("div", { class: "row", style: { alignItems: "stretch", gap: "3px" } }, h("div", { class: "fill", style: { height: "64px" } }, scopeC), infoHost)),
-      h("section", { class: "panel raised tracker-pattern", style: { gridColumn: "1", padding: "0" } }, h("div", { class: "fill" }, patC)),
+      h("section", { class: "panel raised tracker-pattern", style: { gridColumn: "1", padding: "0" } }, channelScroll),
       side,
     ];
-    const v = { nodes, playBtn, stopBtn, loopBtn, time, pos, seek, seekFill, chL, chR, chLbl, scopeC, patC, orderList, insList, pickHost, infoHost, cardHost,
-      first: 0, shown: 0, patFB: null, scopeFB: null, lastOrder: -1, lastLbl: "", lastTime: "", lastPos: "", run: null, song: null, player: null, loadToken: 0, loop: false, resume: false, loading: false };
+    const v = { nodes, playBtn, stopBtn, loopBtn, time, pos, seek, seekFill, chL, chR, chLbl, scopeC, patC, channelScroll, orderList, insList, pickHost, infoHost, cardHost,
+      patFB: null, scopeFB: null, lastOrder: -1, lastLbl: "", lastTime: "", lastPos: "", run: null, song: null, player: null, loadToken: 0, loop: false, resume: false, loading: false };
     // While a run loads there is no player yet; Play then toggles whether the new tune starts when ready.
-    playBtn.onclick = () => { if (v.player) v.player.toggle(); else { v.resume = !v.resume; drawViewer(); } };
+    playBtn.onclick = () => { if (v.player) Promise.resolve(v.player.toggle()).catch(() => drawViewer()); else { v.resume = !v.resume; drawViewer(); } };
     stopBtn.onclick = () => { v.seeking = false; v.seekT = null; v.resume = false; v.player?.stop(); drawViewer(); };
     // The button shows the requested state at once; the player catches up (first time: WAV download).
     loopBtn.onclick = () => {
       if (!v.player?.canLoop) return;
       v.loop = !v.loop;
       syncLoop();
-      v.player.setLoop(v.loop);
+      const player = v.player;
+      player.setLoop(v.loop).then(() => { if (v.player === player) { v.loop = player.looping; syncLoop(); } });
     };
-    chL.onclick = () => { v.first = Math.max(0, v.first - 1); };
-    chR.onclick = () => { v.first = Math.min((v.song?.channels ?? 1) - v.shown, v.first + 1); };
+    const scrollChannels = (direction) => channelScroll.scrollBy({ left: direction * (v.channelStep || 72), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+    chL.onclick = () => scrollChannels(-1);
+    chR.onclick = () => scrollChannels(1);
+    channelScroll.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); scrollChannels(e.key === "ArrowLeft" ? -1 : 1); }
+      else if (e.key === "Home" || e.key === "End") { e.preventDefault(); channelScroll.scrollLeft = e.key === "Home" ? 0 : channelScroll.scrollWidth; }
+    });
+    // Native touch scrolling supplies momentum and fractional-pixel movement on iOS.
+    // Pointer dragging adds the same direct manipulation for a mouse.
+    let drag = null;
+    channelScroll.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "mouse" || e.button !== 0) return;
+      drag = { x: e.clientX, left: channelScroll.scrollLeft };
+      channelScroll.setPointerCapture(e.pointerId);
+    });
+    channelScroll.addEventListener("pointermove", (e) => { if (drag) channelScroll.scrollLeft = drag.left - (e.clientX - drag.x) / k; });
+    for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) channelScroll.addEventListener(event, () => { drag = null; });
     // Pointer and keyboard seeking share the same media path without starting playback.
     const seekDuration = () => {
       const duration = v.player?.state().duration ?? v.run?.audio.duration ?? 0;
@@ -350,10 +370,9 @@ export async function mount(root, ctx) {
       seekToTime(target);
     });
     patC.addEventListener("wheel", (e) => {
-      const song = v.song; if (!song) return; e.preventDefault();
-      const d = Math.sign(e.deltaX || (e.shiftKey ? e.deltaY : 0));
-      if (d) v.first = Math.max(0, Math.min(song.channels - v.shown, v.first + d));
-      else if (e.deltaY) v.player?.seekOrder(Math.max(0, Math.min(song.songLength - 1, v.player.state().order + Math.sign(e.deltaY))));
+      const song = v.song; if (!song) return;
+      if (e.shiftKey && !e.deltaX) { e.preventDefault(); channelScroll.scrollLeft += e.deltaY; }
+      else if (!e.deltaX && e.deltaY && !matchMedia("(max-width: 600px)").matches) { e.preventDefault(); v.player?.seekOrder(Math.max(0, Math.min(song.songLength - 1, v.player.state().order + Math.sign(e.deltaY)))); }
     }, { passive: false });
     return v;
   }
@@ -402,15 +421,21 @@ export async function mount(root, ctx) {
     const scopes = player ?? (v.run?.media.xm && (v.loading || song) ? { song: { channels: song?.channels ?? (v.run.module.channels || 8) }, scope: () => null } : null);
     if (scopes) drawScopes(v.scopeFB, scopes, st, 0, 0, v.scopeFB.w, v.scopeFB.h); else v.scopeFB.frame(0, 0, v.scopeFB.w - 1, v.scopeFB.h - 1, 1);
     v.scopeFB.flush();
-    v.patFB = sized(v.patFB, v.patC);
     // While the module downloads, draw the empty pattern editor at the run's channel count (from
     // data.json), so the view is already the tracker and the notes simply appear.
     const shape = song ?? (v.loading && v.run?.media.xm ? { channels: v.run.module.channels || 8, patterns: [], orders: [0] } : null);
+    const width = Math.max(v.channelScroll.clientWidth, shape ? (shape.channels + (shape.channels & 1)) * 72 + 57 : 40);
+    v.patC.style.width = width + "px";
+    const height = Math.max(20, v.channelScroll.clientHeight);
+    if (!v.patFB || v.patFB.w !== width || v.patFB.h !== height) v.patFB = new FB(v.patC, width, height);
     if (shape) {
-      const out = drawPatternFit(v.patFB, shape, song ? st.pattern : 0, song ? st.row : 0, v.patFB.w, v.patFB.h, { firstChannel: v.first });
-      v.first = out.first; v.shown = out.chans;
-      setText(v.chLbl, "lastLbl", out.chans >= shape.channels ? `${shape.channels}ch` : `${out.first + 1}-${out.first + out.chans}/${shape.channels}`);
-      v.chL.disabled = !song || out.first <= 0; v.chR.disabled = !song || out.first + out.chans >= shape.channels;
+      const out = drawPatternFit(v.patFB, shape, song ? st.pattern : 0, song ? st.row : 0, v.patFB.w, v.patFB.h);
+      v.channelStep = Math.floor((width - 57) / out.chans);
+      const left = v.channelScroll.scrollLeft, viewport = v.channelScroll.clientWidth;
+      const first = Math.max(1, Math.floor((left - 28) / v.channelStep) + 1);
+      const last = Math.min(shape.channels, Math.ceil((left + viewport - 28) / v.channelStep));
+      setText(v.chLbl, "lastLbl", width <= viewport ? `${shape.channels}ch` : `${first}-${last}/${shape.channels}`);
+      v.chL.disabled = !song || left <= 0; v.chR.disabled = !song || left + viewport >= width - 1;
     } else if (v.run) {
       v.patFB.fill(0, 0, v.patFB.w, v.patFB.h, PAL.desktop);
       v.patFB.frame(0, 0, v.patFB.w - 1, v.patFB.h - 1, 1);
@@ -449,7 +474,8 @@ export async function mount(root, ctx) {
     const tok = ++V.loadToken;
     V.resume ||= !!V.player?.playing;
     V.player?.destroy();
-    V.player = null; V.song = null; V.run = r; V.loading = true; V.first = 0; V.lastOrder = -1;
+    V.player = null; V.song = null; V.run = r; V.loading = true; V.lastOrder = -1;
+    V.channelScroll.scrollLeft = 0;
     V.seeking = false; V.seekT = null;
     viewerChrome(r);
     syncLoop();
@@ -466,14 +492,16 @@ export async function mount(root, ctx) {
     V.orderList.replaceChildren(...orders.map((p, i) => h("button", { class: "list-row tracker-entry order-entry", type: "button", "data-o": i, "aria-label": `Order ${fmt.hex2(i)}, pattern ${fmt.hex2(p)}`, "aria-pressed": "false", onclick: () => V.player?.seekOrder(i) }, fmt.hex2(i) + "  " + fmt.hex2(p))));
     V.insList.replaceChildren(...(song?.instruments ?? []).map((ins, i) => h("button", { class: "list-row tracker-entry instrument-entry", type: "button", "data-i": i + 1, "aria-label": `Instrument ${fmt.hex2(i + 1)}${ins.name ? ", " + ins.name : ""}`, "aria-pressed": "false" }, fmt.hex2(i + 1) + " " + (ins.name || ""))));
     const next = new Player(data, r, song ?? { channels: 0, instruments: [], patterns: [], orders: [0] }, audio);
-    if (V.loop && next.canLoop) await next.setLoop(true);
-    else if (V.resume && r.media.audio) await new Promise((ok) => { if (next.audio.readyState >= 2) ok(); else { next.audio.addEventListener("canplay", ok, { once: true }); setTimeout(ok, 1500); } });
+    if (V.resume && r.media.audio) await new Promise((ok) => { if (next.audio.readyState >= 2) ok(); else { next.audio.addEventListener("canplay", ok, { once: true }); setTimeout(ok, 1500); } });
     if (tok !== V.loadToken) { next.destroy(); return; }
     V.player = next;
     syncLoop();
     drawViewer();
     if (V.resume) next.play().catch(() => {});
     V.resume = false;
+    // A background loop activation can wait for a future gesture on iOS. It must
+    // never block mounting the player or access to Play/Stop while changing tunes.
+    if (V.loop && next.canLoop) next.setLoop(true).then(() => { if (V.player === next) { V.loop = next.looping; syncLoop(); } });
     prefetchNeighbours(r);
   }
   // Once a run is up, warm the modules one click away: the models above and below it in the Model list and
