@@ -1,78 +1,9 @@
 // Plays the canonical FT2 render (mp3) and maps audio time -> executed order/row using the
 // FT2 row trace captured during scoring. Scopes are emulated from pattern data + sample PCM (visual only).
-// Loop mode switches to the lossless render (WAV, or FLAC on static hosts) through Web Audio and repeats from the module's restart
-// position to the end of the first pass, sample-accurately, the way the tune loops in a keygen.
+// Looping keeps the same media element and output session as normal playback.
 import { cellAt } from "./xm.js";
-import { mediaUrl } from "./data.js";
 
 const RATE = 44100;
-
-// Minimal HTMLMediaElement stand-in (currentTime/duration/paused/readyState/play/pause + events) over an
-// AudioBufferSourceNode. With `loop` on it repeats loopStart..loopEnd; with it off it plays to the end.
-class LoopAudio extends EventTarget {
-  constructor(url, loopStart, loopEnd) {
-    super();
-    this.loopStart = loopStart; this.loopEnd = loopEnd; this.loop = true;
-    this.paused = true; this.offset = 0; this.buffer = null; this.node = null;
-    this.playId = 0; this.closed = false;
-    this.ctx = new AudioContext();
-    this.ready = fetch(url).then((r) => {
-      if (!r.ok) throw new Error(`Loop audio: HTTP ${r.status}`);
-      return r.arrayBuffer();
-    }).then((b) => this.ctx.decodeAudioData(b)).then((buf) => {
-      if (this.closed) return;
-      this.buffer = buf;
-      this.loopEnd = Math.min(this.loopEnd, buf.duration);
-      this.dispatchEvent(new Event("loadedmetadata")); this.dispatchEvent(new Event("canplay"));
-    });
-  }
-  get readyState() { return this.buffer ? 4 : 0; }
-  get duration() { return this.loopEnd; }
-  get currentTime() {
-    if (this.paused) return this.offset;
-    const t = this.offset + this.ctx.currentTime - this.t0, span = this.loopEnd - this.loopStart;
-    if (!this.loop) return Math.min(t, this.loopEnd);
-    return t < this.loopEnd || span <= 0 ? t : this.loopStart + ((t - this.loopStart) % span);
-  }
-  set currentTime(t) {
-    const playing = !this.paused;
-    if (playing) this.halt();
-    this.offset = Math.max(0, Math.min(t, this.loopEnd - 0.001));
-    if (playing) this.start();
-    this.dispatchEvent(new Event("seeked"));
-  }
-  // Flip looping in place: restart the source at the exact current offset with the new flag.
-  setLoop(on) {
-    if (on === this.loop) return;
-    if (this.paused) { this.loop = on; return; }
-    this.halt(); this.loop = on; this.start();
-  }
-  start() {
-    const n = this.ctx.createBufferSource();
-    n.buffer = this.buffer; n.loop = this.loop; n.loopStart = this.loopStart; n.loopEnd = this.loopEnd;
-    n.connect(this.ctx.destination);
-    n.onended = () => {
-      if (this.node !== n) return; // stopped by halt(), not by reaching the end
-      this.node = null; this.paused = true; this.offset = 0;
-      this.dispatchEvent(new Event("ended"));
-    };
-    if (this.loop) n.start(0, this.offset);
-    else n.start(0, this.offset, Math.max(0, this.loopEnd - this.offset));
-    this.node = n; this.t0 = this.ctx.currentTime; this.paused = false;
-  }
-  halt() { const n = this.node; this.offset = this.currentTime; this.node = null; this.paused = true; n?.stop(); n?.disconnect(); }
-  async play() {
-    const id = ++this.playId;
-    // Call resume synchronously in the tap handler, before any download/decode awaits.
-    const resumed = this.ctx.resume();
-    await Promise.all([this.ready, resumed]);
-    if (this.closed || id !== this.playId) return;
-    if (!this.paused) return;
-    this.start(); this.dispatchEvent(new Event("play"));
-  }
-  pause() { ++this.playId; if (this.paused) return; this.halt(); this.dispatchEvent(new Event("pause")); }
-  close() { if (this.closed) return; this.closed = true; this.pause(); this.halt(); this.ctx.close().catch(() => {}); }
-}
 
 export class Player {
   // `audio`: the element the caller already pointed at run.media.audio, so the MP3 downloads while the
@@ -90,7 +21,15 @@ export class Player {
   }
   attach(audio) {
     this.audio = audio;
-    audio.addEventListener("play", () => { if (this.audio === audio && !this.destroyed) this.loop(); });
+    audio.addEventListener("play", () => { if (!this.destroyed) this.loop(); });
+    audio.addEventListener("ended", () => {
+      if (this.destroyed || !this.looping || this.stopped) return;
+      const points = this.loopPoints();
+      if (!points) return;
+      audio.currentTime = points.start;
+      // Reuse the element authorized by Play, including for nonzero XM restarts.
+      this.play().catch(() => this.emit());
+    });
     for (const ev of ["pause", "ended", "seeked", "loadedmetadata"]) audio.addEventListener(ev, () => { if (this.audio === audio && !this.destroyed) this.emit(); });
   }
   // Loop region: from the first time playback reaches the restart position to the end of the first pass.
@@ -101,36 +40,14 @@ export class Player {
     const i = tr.findIndex((t, k) => k < tr.length - 1 && t[1] === restart && t[2] === 0);
     return end && i >= 0 && tr[i][0] / RATE < end ? { start: tr[i][0] / RATE, end } : null;
   }
-  get canLoop() { return !!(this.run.media.wav && this.loopPoints()); }
-  // Loop on: the first time, decode the WAV while the MP3 keeps playing, then hand over at the same
-  // position. After that the WAV engine stays and the toggle only flips its loop flag, so on/off is instant.
+  get canLoop() { return !!(this.run.media.audio && this.loopPoints()); }
+  // This toggle only changes repeat behavior. Never replace, pause, reload or
+  // re-route the playing element, even on iOS or an HTTP tailnet preview.
   async setLoop(on) {
-    if (this.destroyed) return;
-    if (on && !this.canLoop) return;
+    if (this.destroyed || (on && !this.canLoop)) return;
     this.looping = on;
-    if (this.audio instanceof LoopAudio) { this.audio.setLoop(on); this.emit(); return; }
-    if (!on) { this.pending?.close(); this.pending = null; this.emit(); return; }
-    if (this.pending) return;
-    const p = this.loopPoints();
-    let next;
-    try {
-      next = this.pending = new LoopAudio(mediaUrl(this.data, this.run.media.wav), p.start, p.end);
-      // Unlock now, inside the Loop tap. Keep MP3 playing until both decoding and
-      // activation succeed; a rejected/pending resume must never silence it.
-      await Promise.all([next.ready, next.ctx.resume()]);
-      if (this.pending !== next || this.destroyed) return;
-      const old = this.audio;
-      next.offset = Math.max(0, Math.min(old.currentTime || 0, next.duration - 0.001));
-      if (!old.paused) next.start();
-      this.attach(next);
-      this.pending = null;
-      old.pause(); old.src = "";
-      if (!next.paused) this.loop();
-      this.emit();
-    } catch {
-      next?.close();
-      if (this.pending === next) { this.pending = null; this.looping = false; this.emit(); }
-    }
+    this.audio.loop = on && this.loopPoints()?.start === 0;
+    this.emit();
   }
   on(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); }
   emit() { const s = this.state(); for (const fn of this.listeners) fn(s); }
@@ -141,17 +58,13 @@ export class Player {
   }
   get playing() { return !this.audio.paused; }
   toggle() { return this.audio.paused ? this.play() : this.audio.pause(); }
-  play() {
-    // Retry a background handoff's activation inside this new Play gesture.
-    this.pending?.ctx.resume().catch(() => {});
-    return this.audio.play();
-  }
-  stop() { this.audio.pause(); this.audio.currentTime = 0; this.emit(); }
+  play() { this.stopped = false; return this.audio.play(); }
+  stop() { this.stopped = true; this.audio.pause(); this.audio.currentTime = 0; this.emit(); }
   seekOrder(order) {
     const i = this.trace.findIndex((t) => t[1] === order);
     if (i >= 0) { this.audio.currentTime = this.trace[i][0] / RATE; this.emit(); }
   }
-  destroy() { this.destroyed = true; this.pending?.close(); this.pending = null; cancelAnimationFrame(this.raf); this.audio.pause(); if (this.audio instanceof LoopAudio) this.audio.close(); else this.audio.src = ""; this.listeners.clear(); }
+  destroy() { this.destroyed = true; cancelAnimationFrame(this.raf); this.audio.pause(); this.audio.loop = false; this.audio.src = ""; this.listeners.clear(); }
 
   traceIndex(t) {
     // Media clocks round seek times; map them back to the nearest captured sample.

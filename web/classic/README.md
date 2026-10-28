@@ -170,22 +170,26 @@ selection buttons; Enter or Space selects a result without starting playback.
 
 Below 600 CSS pixels, Tracker, Rankings and Support stack their panels and
 scroll vertically. Rankings keeps a minimum-width Model column and horizontal
-table scrolling. Tracker download and channel controls remain above its sidebar.
+table scrolling. Tracker download and playback controls remain above its sidebar.
 Support donation controls wrap and spend rows keep names and amounts separate.
 
 The pattern editor is a native horizontal scroll region. Swipe across its
 channels on mobile, scroll horizontally with a trackpad, or drag with a mouse.
-The channel arrows scroll smoothly; focusing the region also supports Left,
-Right, Home and End. Reduced motion disables animated arrow scrolling. The
-channel range follows the visible columns, and changing tunes resets it.
+Focusing the region also supports Left, Right, Home and End. Only the channel
+cells scroll; the row-number gutters stay fixed at both edges and update from
+the same rendered frame. Changing tunes resets the channel scroll position.
+The redundant channel arrows/range have been removed so the playback seek bar
+uses the full remaining width (its own row on mobile).
 
-Loop activation resumes Web Audio synchronously in the initiating tap, before
-waiting for the lossless download or decode. The MP3 stays active until the
-replacement is ready and activated; a failed handoff leaves it playing and
-resets the Loop button. Turning Loop off while loading cancels the handoff.
-Stop cancels pending Web Audio Play requests so delayed activation cannot
-restart a stopped tune. Background loop preparation while changing tunes
-does not block Play/Stop or mounting the new tracker.
+Loop changes repeat behavior on the existing MP3 element, preserving its
+position, playing/paused state and iOS output session. Zero-restart modules
+use native media looping; nonzero XM restarts seek to the traced restart when
+the media ends and replay the same element. A rejected replay stays recoverable
+with Play. Stop prevents a queued end event from restarting playback.
+There is no Web Audio handoff, lossless download or new audio session on a
+Loop tap, including over a private HTTP connection. Browser media looping is
+not sample-accurate and nonzero restarts can have a short seek gap; FLAC assets
+remain available as retained renders, but are no longer decoded by the player.
 
 The playback slider supports Home, End and all four arrow keys. Arrows seek
 five seconds, clamped to the track bounds; paused seeking stays paused.
@@ -327,7 +331,7 @@ netlify deploy --prod --dir /absolute/static
 
 The live site is published with `--host github-pages` to the public repository `Microck/keygen-bench-site` (GitHub Pages, custom domain `keygen.micr.dev`, HTTPS enforced): the exporter writes `404.html` (the app shell, so unlisted app routes such as attempt URLs still render), `CNAME` and `.nojekyll` instead of `netlify.toml`. GitHub Pages has no deploy credits or bandwidth meter (soft limits: 1 GB per site, about 100 GB a month), but response headers cannot be configured. Push the output as the repository's `main` branch to deploy.
 
-`--media-map` maps every media file name to its absolute URL. The live site serves MP3 renders, XM modules and one lossless FLAC loop source per WAV (`ffmpeg -c:a flac`, same name with `.flac`) from public GitHub Pages repositories (`Microck/keygen-bench-media`, `Microck/keygen-bench-media-2`; each published site must stay under 1 GB, so the files are split by size). GitHub Pages sends `Access-Control-Allow-Origin: *` and honours byte ranges, which the player's `fetch` of modules and loop sources and MP3 seeking need. The exporter rewrites `data.json` media paths to those URLs (the frontend's `mediaUrl` accepts absolute URLs), writes one HTML file per route in `dist/og/meta.json` with that route's preview tags (a static host cannot inject them per request), writes `netlify.toml` falling back to `index.html` for other app routes and redirecting `--redirect-from` hosts to the site URL, drops `dist/evaluations/` (not read by the site) and moves each run's playback trace to `dist/traces/<slug>.json`, which the tracker loads when it opens the run (`data.json` drops from 2.8 MB to 0.95 MB, about 130 kB with Brotli). Cross-origin `.XM`/`.MP3` buttons open the file instead of forcing a download, because browsers ignore `download` across origins.
+`--media-map` maps every media file name to its absolute URL. The live site serves MP3 renders, XM modules and one lossless FLAC loop source per WAV (`ffmpeg -c:a flac`, same name with `.flac`) from public GitHub Pages repositories (`Microck/keygen-bench-media`, `Microck/keygen-bench-media-2`; each published site must stay under 1 GB, so the files are split by size). GitHub Pages sends `Access-Control-Allow-Origin: *` and honours byte ranges, which module fetches and MP3 seeking need. The exporter rewrites `data.json` media paths to those URLs (the frontend's `mediaUrl` accepts absolute URLs), writes one HTML file per route in `dist/og/meta.json` with that route's preview tags (a static host cannot inject them per request), writes `netlify.toml` falling back to `index.html` for other app routes and redirecting `--redirect-from` hosts to the site URL, drops `dist/evaluations/` (not read by the site) and moves each run's playback trace to `dist/traces/<slug>.json`, which the tracker loads when it opens the run (`data.json` drops from 2.8 MB to 0.95 MB, about 130 kB with Brotli). Cross-origin `.XM`/`.MP3` buttons open the file instead of forcing a download, because browsers ignore `download` across origins.
 
 ## Share a run as a video
 
