@@ -3,7 +3,7 @@
 // (viewport / k) and zoomed by an integer k, so text, buttons and logos render at FT2's size x k.
 // Every page fills the viewport; only inner wells scroll.
 import { FB, PAL } from "./core/fb.js";
-import { drawPatternFit, drawScopes } from "./core/pattern.js";
+import { drawPatternFit, drawScopes, patternLayout } from "./core/pattern.js";
 import { Player } from "./core/player.js";
 import { loadXM, loadTrace, prefetchXM, mediaUrl, money, usd, tokens, mmss, rankingRows } from "./core/data.js";
 import { h, badge, dropdown, makerItems, modelItems, scoreColor } from "./core/ui.js";
@@ -65,7 +65,8 @@ const CSS = `
 .vb .pattern-view > .row-gutter { position: static; flex: 0 0 28px; width: 28px; height: 100%; }
 .vb .channel-content { position: relative; height: 100%; overflow: hidden; }
 .vb .channel-content > canvas { position: absolute; left: 0; top: 0; height: 100%; }
-.vb .channel-scroll { overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; touch-action: pan-x pan-y; cursor: grab; }
+.vb .channel-scroll { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; touch-action: pan-x pan-y; cursor: grab; }
+.vb .channel-scroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .vb .channel-scroll:active { cursor: grabbing; }
 .vb .channel-scroll:focus-visible { outline: 2px solid var(--forgrnd); outline-offset: -2px; }
 .vb table.lb { width: 100%; border-collapse: collapse; table-layout: fixed; }
@@ -425,14 +426,16 @@ export async function mount(root, ctx) {
     // While the module downloads, draw the empty pattern editor at the run's channel count (from
     // data.json), so the view is already the tracker and the notes simply appear.
     const shape = song ?? (v.loading && v.run?.media.xm ? { channels: v.run.module.channels || 8, patterns: [], orders: [0] } : null);
-    const width = Math.max(v.channelScroll.clientWidth + 56, shape ? (shape.channels + (shape.channels & 1)) * 72 + 57 : 40);
+    const viewportWidth = v.channelScroll.clientWidth + 56;
+    const geometry = shape ? patternLayout(shape.channels, viewportWidth) : null;
+    const width = Math.max(viewportWidth, shape ? (shape.channels + (shape.channels & 1)) * geometry.step + 57 : 40);
     v.patC.style.width = (width - 56) + "px";
     v.channelContent.style.width = (width - 56) + "px";
     const height = Math.max(20, v.channelScroll.clientHeight);
     if (!v.patFB || v.patFB.w !== width || v.patFB.h !== height) v.patFB = new FB(document.createElement("canvas"), width, height);
     if (shape) {
-      const out = drawPatternFit(v.patFB, shape, song ? st.pattern : 0, song ? st.row : 0, v.patFB.w, v.patFB.h);
-      v.channelStep = Math.floor((width - 57) / out.chans);
+      drawPatternFit(v.patFB, shape, song ? st.pattern : 0, song ? st.row : 0, v.patFB.w, v.patFB.h, { geometry, allChannels: true });
+      v.channelStep = geometry.step;
     } else if (v.run) {
       v.patFB.fill(0, 0, v.patFB.w, v.patFB.h, PAL.desktop);
       v.patFB.frame(0, 0, v.patFB.w - 1, v.patFB.h - 1, 1);

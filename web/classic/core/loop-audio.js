@@ -1,10 +1,15 @@
-// Sample-clock looping is an enhancement for browsers that can explicitly keep
-// Web Audio in the music playback session. Others keep the native media player.
+// Desktop Web Audio already supports sample-clock loops. iOS needs an explicit
+// music playback session to avoid changing to its ambient/mute output category.
 export function playbackSession() {
   try {
-    if (!globalThis.AudioContext || !globalThis.navigator?.audioSession) return false;
-    navigator.audioSession.type = "playback";
-    return navigator.audioSession.type === "playback";
+    if (!globalThis.AudioContext) return false;
+    const nav = globalThis.navigator;
+    if (nav?.audioSession) {
+      nav.audioSession.type = "playback";
+      return nav.audioSession.type === "playback";
+    }
+    const ios = /iPad|iPhone|iPod/.test(nav?.userAgent ?? "") || (nav?.platform === "MacIntel" && nav.maxTouchPoints > 1);
+    return !ios;
   } catch { return false; }
 }
 

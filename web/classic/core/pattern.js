@@ -72,25 +72,33 @@ function cellData(fb, x, y, c, chans, color) {
 // FT2 pattern-editor drawing rules (ft2_pattern_draw.c), sized to fill an arbitrary w x h canvas: more rows when taller, and every
 // channel the width allows, at the widest FT2 cell layout (big/medium/small) that fits all of them.
 // Row geometry mirrors pattCoordTable: 8px rows, a 9px DESKTOP current-row bar, wells above/below it.
-export function drawPatternFit(fb, song, pattern, curRow, w, h, opts = {}) {
-  const rowNumW = 25; // left well; right well is 26
-  const inner = w - 2 - rowNumW - 1 - 26 - 2 - 1;
+export function patternLayout(channels, w) {
+  const inner = w - 57;
   // FT2 chanWidths by numChannelsShown: <=4 big (141), <=6 medium (93), <=8 small (69), 10-12 no vol column (45)
   const layouts = [{ max: 4, cw: 141, lc: 4 }, { max: 6, cw: 93, lc: 6 }, { max: 8, cw: 69, lc: 8 }, { max: 99, cw: 45, lc: 12 }];
-  const need = song.channels + (song.channels & 1);
+  const need = Math.max(1, channels + (channels & 1));
   let L = null, chans = need;
   for (const l of layouts) if (need <= l.max && need * (l.cw + 3) <= inner) { L = l; break; }
   if (!L) { // does not all fit: widest layout that shows the most channels, scrolled
     L = layouts.reduce((best, l) => { const n = Math.min(need, Math.floor(inner / (l.cw + 3))); return n > best.n || (n === best.n && l.cw > best.l.cw) ? { l, n } : best; }, { l: layouts[3], n: 0 }).l;
     chans = Math.max(1, Math.min(need, Math.floor(inner / (L.cw + 3))));
   }
-  const layoutChans = L.lc; // selects font/offsets like numChannelsShown
   // FT2's fixed chanWidths leave dead space on wide canvases: spread the leftover over the channel wells
   // (content keeps FT2's offsets inside each cell; only the well gets wider). Right well hugs the edge.
   const rightX = w - 28;
   const avail = rightX - 1 - 28;
   const chanWidth = Math.max(L.cw, Math.floor(avail / chans) - 3), step = chanWidth + 3;
   const pad = Math.floor((chanWidth - L.cw) / 2); // centre FT2's cell layout in the wider well
+  return { chans, layoutChans: L.lc, chanWidth, step, pad };
+}
+
+export function drawPatternFit(fb, song, pattern, curRow, w, h, opts = {}) {
+  const rowNumW = 25, rightX = w - 28;
+  // Pick density from the viewport, not the full scrolling strip. Otherwise a
+  // virtual canvas expands every channel even when the original compact layout fits.
+  const geometry = opts.geometry ?? patternLayout(song.channels, w);
+  const { layoutChans, chanWidth, step, pad } = geometry;
+  const chans = opts.allChannels ? song.channels + (song.channels & 1) : geometry.chans;
   const first = Math.max(0, Math.min(opts.firstChannel ?? 0, song.channels - chans));
   // vertical: top frame 1px, wells start at y=2, current bar in the middle
   const wellTop = 2, wellBot = h - 3;

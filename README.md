@@ -65,7 +65,7 @@ use the pinned requirements and build steps from the benchmark guide. the tests 
 ```sh
 python -m unittest discover -s benchmark/tests
 python -m unittest discover -s tests
-node --test tests/test_classic_player.mjs tests/test_classic_rankings.mjs
+node --test tests/test_classic_player.mjs tests/test_classic_rankings.mjs tests/test_classic_pattern.mjs
 ```
 
 some integration tests need the pinned dependencies or a native FT2 build. passing offline tests doesn't establish provider access, musical quality or production readiness.

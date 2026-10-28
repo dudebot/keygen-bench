@@ -180,6 +180,11 @@ cells scroll; the row-number gutters stay fixed at both edges and update from
 the same rendered frame. Changing tunes resets the channel scroll position.
 The scrolling canvas contains only cropped channel pixels; neither row-number
 gutter is present in its bitmap, including during mobile overscroll.
+The original FT2 compact cell layouts are chosen from the visible viewport,
+then extended across any overflow channels. Eight channels fit whenever the
+original compact layout fits them; a wide virtual canvas does not force wider
+cells. Native scrollbars are hidden so the channel canvas and fixed gutters
+share exactly the same height, with no scrollbar displacing the current row.
 The redundant channel arrows/range have been removed so the playback seek bar
 uses the full remaining width (its own row on mobile).
 
@@ -189,13 +194,16 @@ native media looping; nonzero XM restarts seek to the traced restart when
 the media ends and replay the same element. This remains the fallback when
 sample-timed looping is unavailable; media seeking can introduce a brief gap.
 
-On browsers exposing a writable `navigator.audioSession`, Loop selects the
-`playback` session before creating/resuming Web Audio in the tap handler. This
+Desktop browsers use sample-timed Web Audio even when they do not implement
+the Audio Session API. On iOS (including an iPad using a desktop user agent),
+a writable `navigator.audioSession` is required for this enhancement. Where
+that API is available, Loop selects `playback` before creating/resuming Web
+Audio in the tap handler. This
 keeps iOS Web Audio in the music category rather than its default ambient/mute
 behavior. While the MP3 continues, the player decodes the canonical FLAC/WAV.
 Only a successfully activated context and complete render can take over, at
 the current playback position. The MP3 stays loaded for recovery. Downloads or
-activation failures retain native looping, and unsupported browsers never
+activation failures retain native looping, and iOS browsers without the required session support never
 attempt the handoff. This enhancement also works over private HTTP.
 
 The decoded source loops from the traced XM restart sample to the end of the

@@ -40,6 +40,9 @@
 
 ### Fixed
 
+- Restore sample-timed desktop looping without requiring the iOS Audio Session API; retain explicit music playback sessions on iOS.
+- Restore viewport-based compact FT2 channel widths and hide the native scrollbar so channel rows align with both fixed gutters at desktop and mobile sizes.
+
 - Reduce loop-boundary gaps with sample-clock lossless looping on browsers that support explicit music-playback sessions, retaining native MP3 playback on unsupported browsers or preparation failure.
 
 - Crop row-number gutters out of the scrolling bitmap so duplicates cannot appear at either scroll limit or during mobile overscroll.

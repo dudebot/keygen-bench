@@ -133,7 +133,7 @@ function seamlessFixture(t) {
   const session = { type: "auto" }, contexts = [];
   class Context {
     state = "running"; currentTime = 0; destination = {}; sources = []; resumes = 0;
-    constructor() { assert.equal(session.type, "playback", "select the music session BEFORE creating Web Audio"); contexts.push(this); }
+    constructor() { if (globalThis.navigator?.audioSession) assert.equal(session.type, "playback", "select the music session BEFORE creating Web Audio"); contexts.push(this); }
     resume() { this.resumes++; return Promise.resolve(); }
     decodeAudioData() { return Promise.resolve({ duration: 10, sampleRate: RATE, length: RATE * 10 }); }
     createBufferSource() {
@@ -217,4 +217,31 @@ test("a track change disposes the pending decoded loop before it can start", asy
   const f = seamlessFixture(t), ready = f.player.setLoop(true);
   f.player.destroy(); f.downloaded(); await ready;
   assert.equal(f.contexts[0].state, "closed"); assert.equal(f.contexts[0].sources.length, 0);
+});
+
+test("desktop browsers without Audio Session still prepare seamless loops", async (t) => {
+  const f = seamlessFixture(t);
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/145", platform: "Linux x86_64", maxTouchPoints: 0 } });
+  const ready = f.player.setLoop(true);
+  assert.equal(f.contexts.length, 1);
+  f.downloaded(); await ready;
+  assert.notEqual(f.player.audio, f.audio);
+  assert.equal(f.player.playing, true);
+});
+
+test("iOS without Audio Session keeps the known-working native player", async (t) => {
+  const f = seamlessFixture(t);
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X)", platform: "iPhone" } });
+  await f.player.setLoop(true);
+  assert.equal(f.contexts.length, 0);
+  assert.equal(f.player.audio, f.audio);
+  assert.equal(f.player.playing, true);
+});
+
+test("an iPad using a desktop user agent also requires the iOS music session", async (t) => {
+  const f = seamlessFixture(t);
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)", platform: "MacIntel", maxTouchPoints: 5 } });
+  await f.player.setLoop(true);
+  assert.equal(f.contexts.length, 0);
+  assert.equal(f.player.audio, f.audio);
 });
